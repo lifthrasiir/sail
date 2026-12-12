@@ -585,8 +585,40 @@ static int cp_width(unsigned cp) {
     return 1;
 }
 
+#ifdef _WIN32
+/* Console programs write in the console code page, and so the console shows
+ * our verbatim stdout. A line that is not UTF-8 is shown in that code page. */
+static const char *preview_text(const char *s, size_t *n, buf_t *tmp) {
+    const unsigned char *u = (const unsigned char *)s;
+    unsigned cp;
+    size_t i = 0, r;
+    while (i < *n && (r = u8_decode(u + i, *n - i, &cp))) i += r;
+    UINT ocp = GetConsoleOutputCP();
+    if (i == *n || ocp == CP_UTF8 || *n > INT_MAX) return s;
+    int wn = MultiByteToWideChar(ocp, 0, s, (int)*n, NULL, 0);
+    wchar_t *w = wn > 0 ? malloc((size_t)wn * sizeof *w) : NULL;
+    if (!w) return s;
+    MultiByteToWideChar(ocp, 0, s, (int)*n, w, wn);
+    int un = WideCharToMultiByte(CP_UTF8, 0, w, wn, NULL, 0, NULL, NULL);
+    tmp->len = 0;
+    reserve(tmp, un > 0 ? (size_t)un : 0);
+    if (un > 0) WideCharToMultiByte(CP_UTF8, 0, w, wn, tmp->p, un, NULL, NULL);
+    free(w);
+    if (un <= 0) return s;
+    *n = (size_t)un;
+    return tmp->p;
+}
+#else
+static const char *preview_text(const char *s, size_t *n, buf_t *tmp) {
+    (void)n, (void)tmp;
+    return s;
+}
+#endif
+
 /* Append a line made safe (valid UTF-8, no controls) for `width` columns. */
 static void sanitize(buf_t *out, const char *s, size_t n, int width) {
+    static buf_t tmp;
+    s = preview_text(s, &n, &tmp);
     const unsigned char *u = (const unsigned char *)s;
     int col = 0;
     size_t i = 0;
